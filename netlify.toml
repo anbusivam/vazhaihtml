@@ -28,6 +28,27 @@
   [headers.values]
     Cache-Control = "public, max-age=86400"
 
+# Legacy organization pages
+[[redirects]]
+  from = "/about-us"
+  to = "/who-we-are.html"
+  status = 301
+
+[[redirects]]
+  from = "/about-us/"
+  to = "/who-we-are.html"
+  status = 301
+
+[[redirects]]
+  from = "/our-mission"
+  to = "/what-we-do.html"
+  status = 301
+
+[[redirects]]
+  from = "/our-mission/"
+  to = "/what-we-do.html"
+  status = 301
+
 [[redirects]]
   from = "/config"
   to = "/.netlify/functions/config"
