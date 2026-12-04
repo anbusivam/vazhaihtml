@@ -228,3 +228,45 @@ test('legacy OTP-only users are guided through OTP verification and first passwo
   const passwordLogin = await login(request({ email, password: 'legacy account password' }));
   assert.equal(passwordLogin.statusCode, 200);
 });
+
+test('verified users can reset their password after email OTP verification', async () => {
+  const email = 'testreset@example.com';
+  usersData.set(email, {
+    email,
+    emailVerified: true,
+    passwordHash: hashPassword('old password'),
+    webauthnCredentials: [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  const originalLog = console.log;
+  let logArgs;
+  console.log = (...args) => { logArgs = args; };
+  let otpSent;
+  try {
+    otpSent = await sendOtp(request({ email, purpose: 'password-setup' }, { host: 'localhost:8888' }));
+  } finally {
+    console.log = originalLog;
+  }
+  assert.equal(otpSent.statusCode, 200);
+
+  const otpToken = JSON.parse(otpSent.body).otp_token;
+  const verification = await verifyOtp(request({
+    email,
+    otp: logArgs[3],
+    purpose: 'password-setup',
+    otp_token: otpToken,
+  }));
+  assert.equal(verification.statusCode, 200);
+
+  const { setupToken } = JSON.parse(verification.body);
+  const reset = await setupPassword(request({
+    email,
+    password: 'new secure password',
+    setupToken,
+  }));
+  assert.equal(reset.statusCode, 200);
+  assert.equal((await login(request({ email, password: 'old password' }))).statusCode, 401);
+  assert.equal((await login(request({ email, password: 'new secure password' }))).statusCode, 200);
+});

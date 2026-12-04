@@ -88,6 +88,10 @@ exports.handler = async function (event, context) {
     // Send email via Resend
     const resendApiKey = process.env.RESEND_API_KEY;
     const fromEmail = process.env.OTP_FROM_EMAIL || 'do-not-reply@vazhai.in';
+    const emailTitle = purpose === 'password-setup' ? 'Password Reset Code' : 'Login OTP';
+    const emailDescription = purpose === 'password-setup'
+      ? 'Use this code to verify your email and reset your password'
+      : 'Use this code to log in to your account';
 
     const resendRes = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -98,7 +102,7 @@ exports.handler = async function (event, context) {
       body: JSON.stringify({
         from: fromEmail,
         to: normalizedEmail,
-        subject: 'Your Vazhai Login OTP',
+        subject: `Your Vazhai ${emailTitle}`,
         html: `
           <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px;">
             <div style="text-align: center; margin-bottom: 24px;">
@@ -106,8 +110,8 @@ exports.handler = async function (event, context) {
               <p style="color: #666; font-size: 14px;">Rural Education · Tamil Nadu</p>
             </div>
             <div style="background: #f0f9f0; border-radius: 12px; padding: 32px; text-align: center;">
-              <h3 style="color: #333; margin: 0 0 8px;">Login OTP</h3>
-              <p style="color: #666; font-size: 14px; margin: 0 0 20px;">Use this code to log in to your account</p>
+              <h3 style="color: #333; margin: 0 0 8px;">${emailTitle}</h3>
+              <p style="color: #666; font-size: 14px; margin: 0 0 20px;">${emailDescription}</p>
               <div style="background: white; border-radius: 8px; padding: 16px 32px; display: inline-block;">
                 <span style="font-size: 36px; font-weight: bold; letter-spacing: 8px; color: #2d5a3f;">${otp}</span>
               </div>

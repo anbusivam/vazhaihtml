@@ -16,13 +16,14 @@
 
 ## Overview
 
-The login page offers password login and passkey sign-in, with signup linked from the login form:
+The login page offers password login, passkey sign-in, email-verified password reset, and signup:
 
 1. Signup creates a normalized-email record in the Netlify Blobs `users` store.
 2. The user verifies their email with the existing 6-digit OTP flow, then sets a password. A short-lived, one-use setup grant binds password creation to OTP verification.
 3. Login verifies scrypt password hashes; users without a password are guided through OTP verification and password setup.
-4. Users may register and use WebAuthn passkeys. The `auth` store continues to hold profile/role data and server-side session tokens.
-5. Sessions retain the existing 30-day server-side expiry. “Remember me” controls whether the browser cookie persists for 30 days or only for the browser session.
+4. Users who forget their password can request a password-setup OTP from the login page, verify the code, and choose a new password. The new password replaces the stored hash.
+5. Users may register and use WebAuthn passkeys. The `auth` store continues to hold profile/role data and server-side session tokens.
+6. Sessions retain the existing 30-day server-side expiry. “Remember me” controls whether the browser cookie persists for 30 days or only for the browser session.
 
 The original OTP-only session creation remains available for compatibility when `/auth/verify-otp` receives the default `login` purpose.
 
@@ -52,6 +53,15 @@ sequenceDiagram
     User->>Client: Set password
     Client->>Server: POST /auth/account-setup
     Server->>Users: Save salted scrypt hash
+    Server->>Auth: Save session:{token}
+    Server-->>Client: Set session cookie
+
+    User->>Client: Forgot password
+    Client->>Server: POST /auth/send-otp { purpose: password-setup }
+    Server->>Resend: Email OTP
+    User->>Client: Submit OTP and new password
+    Client->>Server: POST /auth/verify-otp then /auth/account-setup
+    Server->>Users: Replace scrypt password hash
     Server->>Auth: Save session:{token}
     Server-->>Client: Set session cookie
 

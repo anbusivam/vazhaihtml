@@ -2,6 +2,7 @@ let currentEmail = '';
 let currentOtpPurpose = '';
 let currentOtpToken = '';
 let setupToken = '';
+let isPasswordReset = false;
 let rememberSession = true;
 let redirectAfterLogin = '';
 let resendInterval;
@@ -12,6 +13,17 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('signup-form').addEventListener('submit', signup);
   document.getElementById('otp-form').addEventListener('submit', verifyOTP);
   document.getElementById('password-form').addEventListener('submit', setPassword);
+  document.querySelectorAll('.password-toggle').forEach((button) => {
+    button.addEventListener('click', () => {
+      const input = button.closest('.password-input-wrap').querySelector('input');
+      const isVisible = input.type === 'text';
+      input.type = isVisible ? 'password' : 'text';
+      const label = isVisible ? 'Show password' : 'Hide password';
+      button.setAttribute('aria-label', label);
+      button.setAttribute('title', label);
+      button.setAttribute('aria-pressed', String(!isVisible));
+    });
+  });
   document.getElementById('show-signup').addEventListener('click', (event) => {
     event.preventDefault();
     showMode('signup');
@@ -19,6 +31,18 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('show-login').addEventListener('click', (event) => {
     event.preventDefault();
     showMode('login');
+  });
+  document.getElementById('forgot-password').addEventListener('click', (event) => {
+    event.preventDefault();
+    const emailInput = document.getElementById('login-email');
+    if (!emailInput.checkValidity()) {
+      emailInput.reportValidity();
+      emailInput.focus();
+      return;
+    }
+    isPasswordReset = true;
+    rememberSession = document.getElementById('login-remember').checked;
+    requestOTP(emailInput.value.trim().toLowerCase(), 'password-setup');
   });
   document.getElementById('send-passkey').addEventListener('click', signInWithPasskey);
   document.getElementById('register-passkey').addEventListener('click', registerPasskey);
@@ -36,6 +60,7 @@ function showStep(id) {
 }
 
 function showMode(mode) {
+  isPasswordReset = false;
   document.getElementById('login-form').hidden = mode !== 'login';
   document.getElementById('signup-form').hidden = mode !== 'signup';
   document.getElementById('login-heading').textContent = mode === 'login' ? 'Log In' : 'Create Account';
@@ -76,6 +101,7 @@ async function checkSession() {
 
 async function login(event) {
   event.preventDefault();
+  isPasswordReset = false;
   const email = document.getElementById('login-email').value.trim().toLowerCase();
   const password = document.getElementById('login-password').value;
   rememberSession = document.getElementById('login-remember').checked;
@@ -108,6 +134,7 @@ async function login(event) {
 
 async function signup(event) {
   event.preventDefault();
+  isPasswordReset = false;
   const email = document.getElementById('signup-email').value.trim().toLowerCase();
   showError('signup-error', '');
   try {
@@ -188,6 +215,10 @@ async function verifyOTP(event) {
     }
     setupToken = data.setupToken;
     document.getElementById('setup-email').value = currentEmail;
+    document.getElementById('password-heading').textContent = isPasswordReset ? 'Reset Your Password' : 'Set Your Password';
+    document.getElementById('password-description').textContent = isPasswordReset
+      ? 'Your email is verified. Choose a new password for your account.'
+      : 'Your email is verified. Choose a password to finish.';
     showStep('step-password');
     document.getElementById('new-password').focus();
   } catch (error) {
@@ -221,6 +252,13 @@ async function setPassword(event) {
       return;
     }
     localStorage.removeItem('vazhai_session');
+    if (isPasswordReset) {
+      document.getElementById('complete-heading').textContent = 'Password Updated';
+      document.getElementById('complete-description').textContent = 'Your password has been reset. Continue to your account or add a passkey.';
+    } else {
+      document.getElementById('complete-heading').textContent = 'Account Ready';
+      document.getElementById('complete-description').textContent = 'Add a passkey to sign in with your device next time.';
+    }
     showStep('step-complete');
   } catch (error) {
     console.error('Password setup failed', error);
