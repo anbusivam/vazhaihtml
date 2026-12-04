@@ -1,7 +1,8 @@
 // Netlify Function: POST /auth/send-otp
 // Generates a 6-digit OTP, stores in Netlify Blobs, sends via Resend
-// Also returns an HMAC-signed OTP token for stateless verification
+// Returns an HMAC-signed reference that is checked against the stored OTP
 const { getStore } = require('./auth-store');
+const { normalizeEmail, validEmail } = require('./auth-credentials');
 const crypto = require('crypto');
 
 const CORS_HEADERS = {
@@ -12,14 +13,14 @@ const CORS_HEADERS = {
 };
 
 function generateOTP() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return crypto.randomInt(100000, 1000000).toString();
 }
 
-/** Create an HMAC-signed OTP token (stateless — no blob storage needed for OTP) */
-function createOtpToken(email, otp, extra) {
+/** Create an HMAC-signed reference for the OTP stored in Netlify Blobs. */
+function createOtpToken(email, purpose, expiresAt, extra) {
   const secret = process.env.OTP_SIGNING_SECRET || process.env.SITE_ID || 'vazhai-dev-fallback-key';
-  const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
-  const payload = { email, otp, expiresAt };
+  const tokenId = crypto.randomBytes(16).toString('hex');
+  const payload = { email, purpose, expiresAt, tokenId };
   if (extra) {
     if (extra.name) payload.name = extra.name;
     if (extra.phone) payload.phone = extra.phone;
@@ -29,7 +30,7 @@ function createOtpToken(email, otp, extra) {
     .createHmac('sha256', secret)
     .update(payloadB64)
     .digest('hex');
-  return `${payloadB64}.${signature}`;
+  return { token: `${payloadB64}.${signature}`, tokenId };
 }
 
 exports.handler = async function (event, context) {
@@ -42,26 +43,31 @@ exports.handler = async function (event, context) {
   }
 
   try {
-    const { email, name, phone } = JSON.parse(event.body || '{}');
+    const { email, name, phone, purpose = 'login' } = JSON.parse(event.body || '{}');
 
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    const normalizedEmail = normalizeEmail(email);
+    if (!validEmail(normalizedEmail)) {
       return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Valid email is required.' }) };
     }
+    if (!['login', 'signup', 'password-setup'].includes(purpose)) {
+      return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Invalid OTP purpose.' }) };
+    }
 
-    const normalizedEmail = email.toLowerCase().trim();
-    const otp = generateOTP();
     const expiresAt = Date.now() + 10 * 60 * 1000;
+    const otp = generateOTP();
+    const otpTokenData = createOtpToken(normalizedEmail, purpose, expiresAt, {
+      name: name ? name.trim() : '',
+      phone: phone ? phone.trim() : '',
+    });
 
-    // Store OTP in blobs (fallback for backward compatibility)
     const store = await getStore(event);
     await store.setJSON(`otp:${normalizedEmail}`, {
       otp,
+      purpose,
+      tokenId: otpTokenData.tokenId,
       expiresAt,
       attempts: 0,
     });
-
-    // Create stateless signed token (primary verification method)
-    const otpToken = createOtpToken(normalizedEmail, otp, { name: name ? name.trim() : '', phone: phone ? phone.trim() : '' });
 
     // ── Test email bypass (local dev only): skip Resend for emails starting with "test" ──
     const isLocalDev = process.env.NETLIFY_DEV === 'true' || (event.headers && event.headers.host && event.headers.host.includes('localhost'));
@@ -74,7 +80,7 @@ exports.handler = async function (event, context) {
         body: JSON.stringify({
           success: true,
           message: 'OTP sent to your email.',
-          otp_token: otpToken,
+          otp_token: otpTokenData.token,
         }),
       };
     }
@@ -124,14 +130,14 @@ exports.handler = async function (event, context) {
       return { statusCode: 500, headers: CORS_HEADERS, body: JSON.stringify({ error: msg }) };
     }
 
-    console.log('[auth-send-otp] OTP sent to', normalizedEmail, '- OTP:', otp);
+    console.log('[auth-send-otp] OTP sent to', normalizedEmail);
     return {
       statusCode: 200,
       headers: CORS_HEADERS,
       body: JSON.stringify({
         success: true,
         message: 'OTP sent to your email.',
-        otp_token: otpToken,
+        otp_token: otpTokenData.token,
       }),
     };
   } catch (err) {

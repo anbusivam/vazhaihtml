@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Vazhai NGO — Netlify deployment (static site + serverless functions)",
   "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
@@ -11,6 +14,8 @@
   },
   "dependencies": {
     "@netlify/blobs": "^10.7.9",
+    "@simplewebauthn/browser": "^13.3.0",
+    "@simplewebauthn/server": "^13.3.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "editorjs-html": "^4.0.5",

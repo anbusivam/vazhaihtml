@@ -16,13 +16,15 @@
 
 ## Overview
 
-The authentication system uses **email-based OTP login**. No passwords are involved. The flow is:
+The login page offers password login and passkey sign-in, with signup linked from the login form:
 
-1. User enters their email → receives a 6-digit OTP via email (Resend API).
-2. User enters the OTP → server verifies it → creates a **session token**.
-3. The session token is stored in a **cookie + localStorage** on the client, and in **persistent server-side storage**.
-4. On every page load, `js/common.js` calls `/auth/check` to validate the session.
-5. The session is valid for **30 days**.
+1. Signup creates a normalized-email record in the Netlify Blobs `users` store.
+2. The user verifies their email with the existing 6-digit OTP flow, then sets a password. A short-lived, one-use setup grant binds password creation to OTP verification.
+3. Login verifies scrypt password hashes; users without a password are guided through OTP verification and password setup.
+4. Users may register and use WebAuthn passkeys. The `auth` store continues to hold profile/role data and server-side session tokens.
+5. Sessions retain the existing 30-day server-side expiry. “Remember me” controls whether the browser cookie persists for 30 days or only for the browser session.
+
+The original OTP-only session creation remains available for compatibility when `/auth/verify-otp` receives the default `login` purpose.
 
 ---
 
@@ -31,38 +33,32 @@ The authentication system uses **email-based OTP login**. No passwords are invol
 ```mermaid
 sequenceDiagram
     participant User as Browser
-    participant Client as js/common.js / login.html
+    participant Client as login.html / auth-ui.js
     participant Server as Netlify Functions
-    participant Store as Session Store
+    participant Users as Netlify Blobs users store
+    participant Auth as Netlify Blobs auth store
     participant Resend as Resend API
 
-    Note over User,Resend: STEP 1: Send OTP
-    User->>Client: Enters email & clicks "Send OTP"
-    Client->>Server: POST /auth/send-otp { email }
-    Server->>Server: Generate 6-digit OTP, set expiry 10 min
-    Server->>Store: Save otp:{email} → { otp, expiresAt, attempts }
-    Server->>Resend: Send email with OTP
-    Resend-->>User: Email delivered
-    Server-->>Client: { success: true }
+    User->>Client: Sign up with email
+    Client->>Server: POST /auth/signup
+    Server->>Users: Create users:{lowercase email}
+    Client->>Server: POST /auth/send-otp { purpose: signup }
+    Server->>Resend: Email OTP
+    User->>Client: Submit OTP
+    Client->>Server: POST /auth/verify-otp
+    Server->>Users: Set emailVerified; issue one-use setup grant
+    User->>Client: Set password
+    Client->>Server: POST /auth/account-setup
+    Server->>Users: Save salted scrypt hash
+    Server->>Auth: Save session:{token}
+    Server-->>Client: Set session cookie
 
-    Note over User,Resend: STEP 2: Verify OTP
-    User->>Client: Enters 6-digit OTP
-    Client->>Server: POST /auth/verify-otp { email, otp }
-    Server->>Store: Read otp:{email}
-    Server->>Server: Validate otp, check expiry, check attempts
-    Server->>Store: Delete otp:{email} (one-time use)
-    Server->>Server: Generate random 64-char session token
-    Server->>Store: Save session:{token} → { email, expiresAt (30d) }
-    Server->>Store: Upsert user:{email} → { email, lastLogin }
-    Server-->>Client: { token, email } + Set-Cookie
-    Client->>Client: Save token to localStorage + cookie
-
-    Note over User,Resend: STEP 3: Auth Check (every page load)
-    Client->>Server: GET /auth/check (with Cookie or Authorization header)
-    Server->>Store: Read session:{token}
-    Server->>Server: Check expiry (30 days)
-    Server-->>Client: { authenticated: true, email, expiresAt }
-    Client->>Client: Show logged-in UI (email, logout button)
+    User->>Client: Log in with password or passkey
+    Client->>Server: POST /auth/login or /auth/webauthn
+    Server->>Users: Verify credentials
+    Server->>Auth: Save session:{token}
+    Client->>Server: GET /auth/check
+    Server->>Auth: Validate session
 ```
 
 ---
@@ -91,12 +87,15 @@ flowchart LR
 - Maximum **5 failed attempts** per OTP.
 - OTP is deleted after successful verification (one-time use).
 - In local dev, the email is still sent via Resend (requires `RESEND_API_KEY` in `.env`).
+- Supported purposes are `signup`, `password-setup`, and the legacy `login` flow; the purpose is covered by the signed OTP token.
 
 **Store key format:** `otp:{normalizedEmail}`
 
 ```json
 {
   "otp": "482916",
+  "purpose": "signup",
+  "tokenId": "signed-reference-id",
   "expiresAt": 1780719000000,
   "attempts": 0
 }
@@ -108,6 +107,8 @@ flowchart LR
 
 **Endpoint:** `POST /auth/verify-otp`  
 **File:** `netlify/functions/auth-verify-otp.js`
+
+For the current signup and password-setup flows, successful OTP verification marks the `users` record verified and returns a short-lived, one-use setup grant; it does not create a session yet. The default `login` purpose retains the legacy OTP-to-session behavior.
 
 ```mermaid
 flowchart TD
@@ -159,16 +160,18 @@ The store always uses **Netlify Blobs** — in both production and local develop
 | Property | Value |
 |---|---|
 | Storage driver | `@netlify/blobs` |
-| Store name | `auth` |
-| Init call | `getStore({ name: 'auth', context })` |
+| Store names | `auth` (sessions/profiles) and `users` (passwords/passkeys) |
+| Init call | `getStore(event)` or `getStore(event, 'users')` |
 
 **Blob Key Names:**
 
 | Key pattern | Purpose | Value shape |
 |---|---|---|
 | `otp:{normalizedEmail}` | Temporary OTP data (expires 10 min) | `{ otp, expiresAt, attempts }` |
-| `session:{token}` | Active session (expires 30 days) | `{ email, expiresAt, createdAt }` |
+| `session:{token}` in `auth` | Active session (expires 30 days) | `{ email, expiresAt, createdAt }` |
 | `user:{email}` | User metadata (persistent) | `{ email, firstLogin, lastLogin }` |
+
+The separate `users` store uses the normalized lowercase email itself as the key. It contains `{ email, emailVerified, passwordHash, webauthnCredentials, createdAt, updatedAt }`, plus short-lived `password-setup:{token}` and `webauthn-challenge:{id}` records.
 
 > **Important:** The `context` parameter (the second argument passed to the Netlify Function handler) is **required** for Netlify Blobs to correctly scope the store to the deployment. Without it, blob operations will fail. `netlify dev` automatically injects the blob context into this parameter.
 
@@ -212,8 +215,8 @@ sequenceDiagram
     Note over Browser: User navigates to any page
     Browser->>commonJS: DOMContentLoaded
     commonJS->>commonJS: Skip if on login page
-    commonJS->>commonJS: Get token from localStorage<br/>or document.cookie
-    commonJS->>Server: GET /auth/check<br/>Headers: Authorization: Bearer {token}<br/>Cookie: vazhai_session={token}
+    commonJS->>commonJS: Browser attaches session cookie
+    commonJS->>Server: GET /auth/check<br/>Cookie: vazhai_session={token}
     Server->>Server: Extract token from Cookie or Authorization header
     Server->>Store: Read session:{token}
     Store-->>Server: { email, expiresAt }
@@ -270,11 +273,18 @@ window.location.reload();
 |---|---|
 | `netlify/functions/auth-store.js` | Storage abstraction — Netlify Blobs (always, including local dev via `netlify dev`) |
 | `netlify/functions/auth-send-otp.js` | Generates OTP, stores it, sends via Resend |
-| `netlify/functions/auth-verify-otp.js` | Verifies OTP, creates session token, stores it, sets cookie |
+| `netlify/functions/auth-verify-otp.js` | Verifies OTP for signup/password setup and retains legacy OTP login |
+| `netlify/functions/auth-signup.js` | Creates the password/passkey credential record |
+| `netlify/functions/auth-login.js` | Verifies password credentials and creates a session |
+| `netlify/functions/auth-account-setup.js` | Consumes an OTP setup grant and stores the password hash |
+| `netlify/functions/auth-webauthn.js` | Registers and verifies WebAuthn credentials |
+| `netlify/functions/auth-credentials.js` | Password hashing, session creation, and shared credential helpers |
 | `netlify/functions/auth-check.js` | Validates session token on page load |
 | `netlify/functions/auth-logout.js` | Deletes session from store, clears cookie |
 | `js/common.js` | Client-side auth check on every page (IIFE at bottom) |
-| `login.html` | Login page UI with email + OTP forms |
+| `js/auth-ui.js` | Shared English/Tamil password, OTP, and passkey login UI |
+| `login.html` | English login and signup UI |
+| `ta/login.html` | Tamil-route login and signup UI |
 | `netlify.toml` | Redirects `/auth/*` URLs to the corresponding Netlify functions |
 
 ---
@@ -287,6 +297,8 @@ window.location.reload();
 | `OTP_FROM_EMAIL` | No | Sender email address (default: `do-not-reply@vazhai.in`) |
 | `SITE_URL` | Local dev only | Used for local testing (e.g. `http://localhost:8888`) |
 | `NETLIFY_BLOBS_CONTEXT` | No (see below) | JSON string with `{ "siteID": "...", "token": "..." }` for Netlify Blobs |
+| `WEBAUTHN_RP_ID` | No | WebAuthn relying-party domain; defaults to the request host |
+| `WEBAUTHN_ORIGIN` | No | Expected WebAuthn origin; defaults to the request origin when host-matched |
 
 ### Netlify Blobs: Providing `siteID` and `token`
 
@@ -314,23 +326,25 @@ Add this to your `.env` file for local development.
 ```mermaid
 flowchart TD
     subgraph Client-Side
-        A[login.html] --> |OTP verification| B[localStorage + Cookie]
+        A[login.html + auth-ui.js] --> |OTP + password/passkey| B[HttpOnly session cookie]
         C[js/common.js] --> |Page load check| B
-        B --> D[Auth header or Cookie sent with requests]
+        B --> D[Cookie sent with same-origin requests]
     end
 
     subgraph Netlify_Functions ["Netlify Functions"]
-        E["/auth/send-otp"] --> F["/auth/verify-otp"]
-        F --> G["session:{token} stored"]
-        H["/auth/check"] --> |Read session| G
-        I["/auth/logout"] --> |Delete session| G
+        E["/auth/signup"] --> F["/auth/send-otp"]
+        F --> G["/auth/verify-otp + password setup"]
+        G --> H["/auth/login or /auth/webauthn"]
+        H --> I["session:{token} stored"]
+        J["/auth/check"] --> |Read session| I
+        K["/auth/logout"] --> |Delete session| I
     end
 
     subgraph Storage
-        J[Netlify Blobs] --> K[(Persistent<br/>KV Store)]
+        L[Netlify Blobs] --> M[(Persistent<br/>KV Store)]
     end
 
-    G --> J
+    I --> L
 ```
 
-The key insight is: **the session token is stored server-side**, not just client-side. The client only holds a reference (cookie/token) to look up the session. This means revoking a session on the server (e.g. via logout) truly invalidates it, and the 30-day expiry is enforced server-side regardless of what the client does.
+The key insight is: **the session token is stored server-side**, not just client-side. The browser holds an HttpOnly cookie reference. This means revoking a session on the server (e.g. via logout) truly invalidates it, and the 30-day expiry is enforced server-side regardless of the cookie's browser-session or remembered lifetime.

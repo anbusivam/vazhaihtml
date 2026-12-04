@@ -257,6 +257,34 @@
       font-size: 48px;
       line-height: 1;
     }
+
+    form[hidden] { display: none; }
+    .remember-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .remember-row input {
+      width: auto;
+      margin: 2px 0 0;
+      accent-color: var(--green-dark);
+    }
+    .remember-row small {
+      display: block;
+      color: var(--text-light);
+      margin-top: 3px;
+    }
+    .mode-link {
+      display: block;
+      text-align: center;
+      margin-top: 18px;
+      color: var(--green-dark);
+      font-size: 13px;
+    }
+    .form-group input[type="checkbox"] { width: auto; }
   </style>
 </head>
 <body>
@@ -277,45 +305,87 @@
       <p>Rural Education · Tamil Nadu</p>
     </div>
 
-    <!-- Step 1: Email (only email required — name/phone collected after login) -->
     <div id="step-email" class="login-step active">
-      <h2>Sign In</h2>
-      <p>Enter your email to receive a login code</p>
-      <div id="email-error" class="error-msg"></div>
-      <div id="email-success" class="success-msg"></div>
-      <div class="form-group">
-        <label for="email-input">Email address *</label>
-        <input type="email" id="email-input" placeholder="you@example.com" autocomplete="email" inputmode="email" autofocus>
-      </div>
-      <button id="btn-send-otp" class="btn-primary" onclick="sendOTP()">Send OTP</button>
+      <h2 id="login-heading">Log In</h2>
+      <p id="login-description">Sign in to your Vazhai account</p>
+      <div id="login-error" class="error-msg" role="alert"></div>
+      <form id="login-form" method="post" action="/auth/login" autocomplete="on">
+        <div class="form-group">
+          <label for="login-email">Email address</label>
+          <input type="email" id="login-email" name="username" placeholder="you@example.com" autocomplete="username webauthn" inputmode="email" required autofocus>
+        </div>
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <input type="password" id="login-password" name="password" autocomplete="current-password" maxlength="128" required>
+        </div>
+        <label class="remember-row">
+          <input type="checkbox" id="login-remember" checked>
+          <span>Remember me<small>Keep me signed in for up to 30 days. Unchecked: this browser session only.</small></span>
+        </label>
+        <button type="submit" class="btn-primary">Log In</button>
+        <button type="button" id="send-passkey" class="btn-secondary" style="margin-top:12px;">Sign in with a passkey</button>
+        <a href="#signup" id="show-signup" class="mode-link">New here? Create an account</a>
+      </form>
+      <div id="signup-error" class="error-msg" role="alert"></div>
+      <form id="signup-form" method="post" action="/auth/signup" autocomplete="on" hidden>
+        <div class="form-group">
+          <label for="signup-email">Email address</label>
+          <input type="email" id="signup-email" name="username" placeholder="you@example.com" autocomplete="email" inputmode="email" required>
+        </div>
+        <label class="remember-row">
+          <input type="checkbox" id="signup-remember" checked>
+          <span>Remember me<small>Keep me signed in for up to 30 days. Unchecked: this browser session only.</small></span>
+        </label>
+        <button type="submit" class="btn-primary">Create Account</button>
+        <a href="#login" id="show-login" class="mode-link">Already have an account? Log in</a>
+      </form>
     </div>
 
-    <!-- Step 2: OTP -->
     <div id="step-otp" class="login-step">
-      <h2>Check Your Email</h2>
-      <p id="otp-email-label">We sent a code to <strong id="otp-email-display"></strong></p>
-      <div id="otp-error" class="error-msg"></div>
-      <div class="form-group">
-        <label for="otp-input">Enter 6-digit code</label>
-        <input type="text" id="otp-input" class="otp-input" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code">
-      </div>
-      <button id="btn-verify-otp" class="btn-primary" onclick="verifyOTP()">Verify & Sign In</button>
-      <div class="resend-link">
-        <a onclick="resendOTP()">Resend code</a>
-      </div>
-      <div class="timer-text" id="timer-text"></div>
-      <button class="btn-secondary" onclick="backToEmail()" style="margin-top:16px;">← Different email</button>
+      <h2>Verify Your Email</h2>
+      <p>Enter the code sent to <strong id="otp-email-display"></strong></p>
+      <div id="otp-error" class="error-msg" role="alert"></div>
+      <form id="otp-form" method="post" action="/auth/verify-otp" autocomplete="on">
+        <input type="hidden" name="username" id="otp-email">
+        <div class="form-group">
+          <label for="otp-code">6-digit verification code</label>
+          <input type="text" id="otp-code" class="otp-input" name="one-time-code" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" required>
+        </div>
+        <button type="submit" class="btn-primary">Verify Email</button>
+      </form>
+      <div class="resend-link"><button type="button" id="resend-otp" disabled>Resend code in 30s</button></div>
+      <button id="different-email" class="btn-secondary" style="margin-top:12px;">Different email</button>
     </div>
 
-    <!-- Step 3: Logged In -->
-    <div id="step-loggedin" class="login-step">
+    <div id="step-password" class="login-step">
+      <h2>Set Your Password</h2>
+      <p>Your email is verified. Choose a password to finish.</p>
+      <div id="password-error" class="error-msg" role="alert"></div>
+      <form id="password-form" method="post" action="/auth/account-setup" autocomplete="on">
+        <div class="form-group">
+          <label for="setup-email">Email address</label>
+          <input type="email" id="setup-email" name="username" autocomplete="username" readonly required>
+        </div>
+        <div class="form-group">
+          <label for="new-password">New password</label>
+          <input type="password" id="new-password" name="new-password" autocomplete="new-password" minlength="8" maxlength="128" required>
+        </div>
+        <div class="form-group">
+          <label for="confirm-password">Confirm password</label>
+          <input type="password" id="confirm-password" autocomplete="new-password" minlength="8" maxlength="128" required>
+        </div>
+        <button type="submit" class="btn-primary">Save Password</button>
+      </form>
+    </div>
+
+    <div id="step-complete" class="login-step">
       <div class="logged-in-state">
         <div class="check-icon">✅</div>
-        <h2>Signed In</h2>
-        <div class="email-display" id="loggedin-email"></div>
-        <p style="color:#666;font-size:14px;">Session valid for 30 days</p>
-        <button class="btn-primary" onclick="logout()" style="margin-top:16px;">Sign Out</button>
-        <a href="/" style="display:block;margin-top:12px;color:var(--green-dark);font-size:14px;text-decoration:none;">← Back to Home</a>
+        <h2>Account Ready</h2>
+        <p>Add a passkey to sign in with your device next time.</p>
+        <div id="complete-error" class="error-msg" role="alert"></div>
+        <button id="register-passkey" class="btn-primary">Add a passkey</button>
+        <button id="skip-passkey" class="btn-secondary" style="margin-top:12px;">Continue to Vazhai</button>
       </div>
     </div>
 
@@ -325,204 +395,7 @@
   </div>
 </div>
 
-<script>
-let currentEmail = '';
-let currentOtpToken = '';
-let resendTimer = null;
-let resendCountdown = 0;
-let redirectAfterLogin = '';
-// Check if already logged in on page load
-document.addEventListener('DOMContentLoaded', function() {
-  // Parse ?redirect= parameter
-  const params = new URLSearchParams(window.location.search);
-  redirectAfterLogin = params.get('redirect') || '';
-  checkSession(true);
-});
-
-function showStep(id) {
-  document.querySelectorAll('.login-step').forEach(s => s.classList.remove('active'));
-  document.getElementById(id).classList.add('active');
-}
-
-function showError(id, msg) {
-  const el = document.getElementById(id);
-  el.textContent = msg;
-  el.style.display = msg ? 'block' : 'none';
-}
-
-function showSuccess(id, msg) {
-  const el = document.getElementById(id);
-  el.textContent = msg;
-  el.style.display = msg ? 'block' : 'none';
-}
-
-async function checkSession(redirectToDashboard) {
-  try {
-    const res = await fetch('/auth/check');
-    const data = await res.json();
-    if (data.authenticated) {
-      if (redirectToDashboard) {
-        window.location.href = redirectAfterLogin || '/dashboard';
-        return;
-      }
-      document.getElementById('loggedin-email').textContent = data.email;
-      showStep('step-loggedin');
-    }
-  } catch (e) {
-    console.error('Session check failed', e);
-  }
-}
-
-async function sendOTP() {
-  const email = document.getElementById('email-input').value.trim();
-
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    showError('email-error', 'Please enter a valid email address.');
-    return;
-  }
-
-  const btn = document.getElementById('btn-send-otp');
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span>Sending...';
-  showError('email-error', '');
-  showSuccess('email-success', '');
-
-  try {
-    const res = await fetch('/auth/send-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
-    const data = await res.json();
-
-    if (!res.ok) {
-      console.error('[/auth/send-otp] Error:', data);
-      showError('email-error', data.error || 'Failed to send OTP.');
-      btn.disabled = false;
-      btn.textContent = 'Send OTP';
-      return;
-    }
-
-    currentEmail = email;
-    currentOtpToken = data.otp_token || '';
-    document.getElementById('otp-email-display').textContent = email;
-    document.getElementById('otp-input').value = '';
-    showError('otp-error', '');
-    showStep('step-otp');
-    document.getElementById('otp-input').focus();
-    startResendTimer();
-  } catch (e) {
-    console.error('[/auth/send-otp] Network error:', e);
-    showError('email-error', 'Network error. Please check your connection and try again.');
-  }
-
-  btn.disabled = false;
-  btn.textContent = 'Send OTP';
-}
-
-async function resendOTP() {
-  if (resendCountdown > 0) return;
-  await sendOTP();
-}
-
-function startResendTimer() {
-  resendCountdown = 30;
-  updateResendTimer();
-}
-
-function updateResendTimer() {
-  const el = document.getElementById('timer-text');
-  if (resendCountdown <= 0) {
-    el.textContent = '';
-    return;
-  }
-  el.textContent = `Resend available in ${resendCountdown}s`;
-  resendCountdown--;
-  setTimeout(updateResendTimer, 1000);
-}
-
-function backToEmail() {
-  showStep('step-email');
-  document.getElementById('email-input').focus();
-}
-
-async function verifyOTP() {
-  const otp = document.getElementById('otp-input').value.trim();
-  if (!otp || otp.length !== 6 || !/^\d{6}$/.test(otp)) {
-    showError('otp-error', 'Please enter the 6-digit code.');
-    return;
-  }
-
-  const btn = document.getElementById('btn-verify-otp');
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span>Verifying...';
-  showError('otp-error', '');
-
-  try {
-    const res = await fetch('/auth/verify-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: currentEmail, otp, otp_token: currentOtpToken }),
-    });
-    const data = await res.json();
-
-    if (!res.ok) {
-      console.error('[/auth/verify-otp] Error:', data);
-      showError('otp-error', data.error || 'Invalid code. Please try again.');
-      btn.disabled = false;
-      btn.textContent = 'Verify & Sign In';
-      document.getElementById('otp-input').value = '';
-      document.getElementById('otp-input').focus();
-      return;
-    }
-
-    // Store token in cookie (as a fallback) and localStorage
-    document.cookie = `vazhai_session=${data.token}; Path=/; Max-Age=${30*24*60*60}; SameSite=Lax`;
-    localStorage.setItem('vazhai_session', data.token);
-
-    // Redirect to specified redirect URL or default to dashboard
-    window.location.href = redirectAfterLogin || '/dashboard';
-  } catch (e) {
-    console.error('[/auth/verify-otp] Network error:', e);
-    showError('otp-error', 'Network error. Please check your connection and try again.');
-  }
-
-  btn.disabled = false;
-  btn.textContent = 'Verify & Sign In';
-}
-
-async function logout() {
-  try {
-    const token = localStorage.getItem('vazhai_session');
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
-    await fetch('/auth/logout', {
-      method: 'POST',
-      headers,
-    });
-  } catch (e) {
-    console.error('Logout error', e);
-  }
-
-  localStorage.removeItem('vazhai_session');
-  document.cookie = 'vazhai_session=; Path=/; Max-Age=0; SameSite=Lax';
-  showStep('step-email');
-  document.getElementById('email-input').value = '';
-  document.getElementById('email-input').focus();
-}
-
-// Enter key support
-document.addEventListener('keydown', function(e) {
-  if (e.key === 'Enter') {
-    if (document.getElementById('step-email').classList.contains('active')) {
-      sendOTP();
-    } else if (document.getElementById('step-otp').classList.contains('active')) {
-      verifyOTP();
-    }
-  }
-});
-</script>
+<script type="module" src="/js/auth-ui.js?v=1"></script>
 <script src="/js/lang-switcher.js?v=1.1"></script>
 </body>
 </html>

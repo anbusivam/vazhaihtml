@@ -36,7 +36,7 @@ const path = require('path');
  * 4. SITE_ID env var (set by Netlify in production deployments — may fail if
  *    the library needs a token for the API path).
  */
-async function tryNetlifyBlobs(event) {
+async function tryNetlifyBlobs(event, storeName) {
   const { getStore, setEnvironmentContext } = require('@netlify/blobs');
 
   // ── 1) event.blobs (Lambda compat mode, netlify-cli 23.x) ─────────
@@ -47,7 +47,7 @@ async function tryNetlifyBlobs(event) {
     try {
       const { connectLambda } = require('@netlify/blobs');
       connectLambda(event);
-      const store = getStore({ name: 'auth' });
+      const store = getStore({ name: storeName });
       await store.get('__probe__');
       console.log('[auth-store] Using Netlify Blobs (connectLambda)');
       return store;
@@ -67,7 +67,7 @@ async function tryNetlifyBlobs(event) {
         edgeURL: blobInfo.url,
         deployID: event.headers['x-nf-deploy-id'],
       });
-      const store = getStore({ name: 'auth' });
+      const store = getStore({ name: storeName });
       await store.get('__probe__');
       console.log('[auth-store] Using Netlify Blobs (clientContext.blobs)');
       return store;
@@ -78,7 +78,7 @@ async function tryNetlifyBlobs(event) {
 
   // ── 2) Library-automatic (modern CLI / env var) ────────────────
   try {
-    const store = getStore({ name: 'auth' });
+    const store = getStore({ name: storeName });
     await store.get('__probe__');
     console.log('[auth-store] Using Netlify Blobs (auto)');
     return store;
@@ -93,7 +93,7 @@ async function tryNetlifyBlobs(event) {
     if (fs.existsSync(statePath) && token) {
       const state = JSON.parse(fs.readFileSync(statePath, 'utf-8'));
       if (state.siteId) {
-        const store = getStore({ name: 'auth', siteID: state.siteId, token });
+        const store = getStore({ name: storeName, siteID: state.siteId, token });
         await store.get('__probe__');
         console.log('[auth-store] Using Netlify Blobs (state.json + token)');
         return store;
@@ -106,7 +106,7 @@ async function tryNetlifyBlobs(event) {
   // ── 4) SITE_ID env var (production — works when deployed) ──────
   if (process.env.SITE_ID) {
     try {
-      const store = getStore({ name: 'auth', siteID: process.env.SITE_ID });
+      const store = getStore({ name: storeName, siteID: process.env.SITE_ID });
       await store.get('__probe__');
       console.log('[auth-store] Using Netlify Blobs (SITE_ID only)');
       return store;
@@ -129,8 +129,8 @@ async function tryNetlifyBlobs(event) {
  * @param {object} [event] – Netlify Functions event object. When running via
  *   `netlify dev`, this carries clientContext.blobs from the local blob server.
  */
-async function getStore(event) {
-  const blobs = await tryNetlifyBlobs(event);
+async function getStore(event, storeName = 'auth') {
+  const blobs = await tryNetlifyBlobs(event, storeName);
   if (blobs) return blobs;
 
   throw new Error(

@@ -1,7 +1,8 @@
 // Netlify Function: POST /auth/verify-otp
-// Verifies OTP (stateless via HMAC-signed token), creates a session cookie, stores session locally
+// Verifies the email OTP, then either issues a password setup grant or creates a session
 const { getStore, ADMIN_EMAILS } = require('./auth-store');
 const crypto = require('crypto');
+const { normalizeEmail } = require('./auth-credentials');
 
 const CORS_HEADERS = {
   'Content-Type': 'application/json',
@@ -14,14 +15,15 @@ const MAX_ATTEMPTS = 5;
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const OTP_DURATION_MS = 10 * 60 * 1000; // 10 minutes
 
-/** Verify an HMAC-signed OTP token (stateless — no blob storage needed for OTP) */
-function verifyOtpToken(token, email, otp) {
+/** Verify the signed reference to the OTP stored in Netlify Blobs. */
+function verifyOtpToken(token, email, purpose) {
   // Derive the signing key from an app secret (must be set in env)
   const secret = process.env.OTP_SIGNING_SECRET || process.env.SITE_ID || 'vazhai-dev-fallback-key';
   const parts = token.split('.');
   if (parts.length !== 2) return { valid: false, reason: 'Malformed token' };
 
   const [payloadB64, signature] = parts;
+  if (!/^[a-f0-9]{64}$/i.test(signature)) return { valid: false, reason: 'Invalid token signature' };
   const expectedSig = crypto
     .createHmac('sha256', secret)
     .update(payloadB64)
@@ -40,7 +42,8 @@ function verifyOtpToken(token, email, otp) {
 
   // Validate payload fields
   if (payload.email !== email) return { valid: false, reason: 'Email mismatch' };
-  if (payload.otp !== otp) return { valid: false, reason: 'Invalid OTP' };
+  if ((payload.purpose || 'login') !== purpose) return { valid: false, reason: 'OTP purpose mismatch' };
+  if (!/^[a-f0-9]{32}$/i.test(payload.tokenId || '')) return { valid: false, reason: 'Invalid token payload' };
   if (payload.expiresAt && Date.now() > payload.expiresAt) return { valid: false, reason: 'OTP has expired. Please request a new one.' };
 
   return { valid: true, data: payload };
@@ -60,13 +63,16 @@ exports.handler = async function (event, context) {
   }
 
   try {
-    const { email, otp, otp_token } = JSON.parse(event.body || '{}');
+    const { email, otp, otp_token, remember = true, purpose = 'login' } = JSON.parse(event.body || '{}');
 
     if (!email || !otp) {
       return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Email and OTP are required.' }) };
     }
 
-    const normalizedEmail = email.toLowerCase().trim();
+    const normalizedEmail = normalizeEmail(email);
+    if (!['login', 'signup', 'password-setup'].includes(purpose)) {
+      return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Invalid OTP purpose.' }) };
+    }
 
     // ── Test email bypass (local dev only): accept any OTP for emails starting with "test" ──
     const isLocalDev = process.env.NETLIFY_DEV === 'true' || (event.headers && event.headers.host && event.headers.host.includes('localhost'));
@@ -92,18 +98,38 @@ exports.handler = async function (event, context) {
         }
       }
     } else if (otp_token) {
-      // ── Primary path: stateless OTP verification via signed token ──────────
-      const result = verifyOtpToken(otp_token, normalizedEmail, otp);
+      // The signed reference is not sufficient by itself; the OTP must also match
+      // the short-lived value stored when the email was sent.
+      const result = verifyOtpToken(otp_token, normalizedEmail, purpose);
       if (!result.valid) {
         console.log('[auth-verify-otp] Token verification failed:', result.reason);
         return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: result.reason }) };
       }
+      const store = await getStore(event);
+      const otpData = await store.get(`otp:${normalizedEmail}`, { type: 'json' });
+      if (!otpData || otpData.tokenId !== result.data.tokenId) {
+        return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'No active OTP found. Please request a new one.' }) };
+      }
+      if (otpData.expiresAt && Date.now() > otpData.expiresAt) {
+        await store.delete(`otp:${normalizedEmail}`);
+        return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'OTP has expired. Please request a new one.' }) };
+      }
+      if (otpData.attempts >= MAX_ATTEMPTS) {
+        await store.delete(`otp:${normalizedEmail}`);
+        return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Too many failed attempts. Please request a new OTP.' }) };
+      }
+      if (otpData.otp !== otp || otpData.purpose !== purpose) {
+        otpData.attempts += 1;
+        await store.setJSON(`otp:${normalizedEmail}`, otpData);
+        return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Invalid OTP. Please try again.' }) };
+      }
+      await store.delete(`otp:${normalizedEmail}`);
       // Extract name/phone from token payload if present
       if (result.data) {
         pendingName = result.data.name || '';
         pendingPhone = result.data.phone || '';
       }
-      console.log('[auth-verify-otp] OTP verified via signed token for', normalizedEmail);
+      console.log('[auth-verify-otp] OTP verified for', normalizedEmail);
     } else {
       // ── Fallback: blob-based OTP verification (for backward compatibility) ──
       console.log('[auth-verify-otp] No otp_token provided, falling back to blob store');
@@ -117,6 +143,9 @@ exports.handler = async function (event, context) {
       if (otpData.expiresAt && Date.now() > otpData.expiresAt) {
         await store.delete(`otp:${normalizedEmail}`);
         return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'OTP has expired. Please request a new one.' }) };
+      }
+      if (otpData.purpose && otpData.purpose !== purpose) {
+        return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'OTP purpose mismatch. Please request a new code.' }) };
       }
       if (otpData.attempts >= MAX_ATTEMPTS) {
         await store.delete(`otp:${normalizedEmail}`);
@@ -133,7 +162,45 @@ exports.handler = async function (event, context) {
       await store.delete(`otp:${normalizedEmail}`);
     }
 
-    // ── Session creation (shared by both paths) ──
+    // Signup and password recovery verify ownership without creating a session.
+    if (purpose === 'signup' || purpose === 'password-setup') {
+      const usersStore = await getStore(event, 'users');
+      const user = await usersStore.get(normalizedEmail, { type: 'json' });
+      if (!user) {
+        return { statusCode: 404, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Account not found. Please sign up first.' }) };
+      }
+
+      user.emailVerified = true;
+      user.updatedAt = new Date().toISOString();
+      await usersStore.setJSON(normalizedEmail, user);
+
+      const setupToken = crypto.randomBytes(32).toString('hex');
+      await usersStore.setJSON(`password-setup:${setupToken}`, {
+        email: normalizedEmail,
+        expiresAt: Date.now() + OTP_DURATION_MS,
+      });
+      return {
+        statusCode: 200,
+        headers: CORS_HEADERS,
+        body: JSON.stringify({
+          success: true,
+          email: normalizedEmail,
+          passwordSetupRequired: true,
+          setupToken,
+          message: 'Email verified. Set a password to continue.',
+        }),
+      };
+    }
+
+    // ── Legacy OTP login session creation ──
+    const usersStore = await getStore(event, 'users');
+    const credentialUser = await usersStore.get(normalizedEmail, { type: 'json' });
+    if (credentialUser && !credentialUser.emailVerified) {
+      credentialUser.emailVerified = true;
+      credentialUser.updatedAt = new Date().toISOString();
+      await usersStore.setJSON(normalizedEmail, credentialUser);
+    }
+
     const store = await getStore(event);
     const token = generateToken();
     const expiresAt = Date.now() + SESSION_DURATION_MS;
@@ -200,11 +267,13 @@ exports.handler = async function (event, context) {
       await store.setJSON(`user:${normalizedEmail}`, userData);
     }
 
+    const secure = (event.headers.origin || '').startsWith('https://') || event.headers['x-forwarded-proto'] === 'https';
+    const maxAge = remember ? `; Max-Age=${SESSION_DURATION_MS / 1000}` : '';
     return {
       statusCode: 200,
       headers: {
         ...CORS_HEADERS,
-        'Set-Cookie': `vazhai_session=${token}; Path=/; Max-Age=${SESSION_DURATION_MS / 1000}; SameSite=Lax`,
+        'Set-Cookie': `vazhai_session=${token}; Path=/; SameSite=Lax; HttpOnly${maxAge}${secure ? '; Secure' : ''}`,
       },
       body: JSON.stringify({
         success: true,
