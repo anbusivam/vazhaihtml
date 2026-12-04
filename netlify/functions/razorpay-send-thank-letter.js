@@ -92,9 +92,13 @@ exports.handler = async function (event, context) {
       return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Forbidden: admin access required' }) };
     }
 
-    const { paymentId, force } = JSON.parse(event.body || '{}');
+    const { paymentId, force, templateId } = JSON.parse(event.body || '{}');
     if (!paymentId) {
       return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'paymentId is required.' }) };
+    }
+    if (templateId !== undefined && templateId !== null && templateId !== '' &&
+        (typeof templateId !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{1,50}$/.test(templateId))) {
+      return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ status: 'error', message: 'Invalid thank letter template.' }) };
     }
 
     // Fetch the payment record
@@ -172,22 +176,35 @@ exports.handler = async function (event, context) {
       };
     }
 
-    // ── Load the thank letter template from Netlify Blobs ──
-    // The template is stored in the 'auth' store under the key 'thankletter_template'.
-    // This avoids filesystem path issues in production deployments.
+    // ── Load the selected thank letter template from Netlify Blobs ──
     let templateHtml;
     try {
-      templateHtml = await store.get('thankletter_template', { type: 'text' });
-      if (!templateHtml) {
-        // Fallback: try to read the static file (local development fallback)
-        const fs = require('fs');
-        const path = require('path');
-        const templatePath = path.resolve(__dirname, '..', '..', 'ThankLetterTemplate.html');
+      if (templateId) {
+        const templateListRaw = await store.get('thankletter_template:list', { type: 'text' });
+        let templateList;
         try {
-          templateHtml = fs.readFileSync(templatePath, 'utf8');
-        } catch (_) {
-          // Minimal fallback if nothing is available
-          templateHtml = '<html><body><p>Dear [donor-name],<br>Thank you for your donation of [donation-amount] on [donation-date].<br>Warm regards,<br>Vazhai Team<br>Email: [donor-mail-id]</p></body></html>';
+          templateList = templateListRaw ? JSON.parse(templateListRaw) : [];
+        } catch {
+          templateList = null;
+        }
+        if (!Array.isArray(templateList) || !templateList.some(template => template.id === templateId)) {
+          return { statusCode: 404, headers: CORS_HEADERS, body: JSON.stringify({ status: 'error', message: 'Selected thank letter template was not found.' }) };
+        }
+
+        templateHtml = await store.get(`thankletter_template:${templateId}`, { type: 'text' });
+        if (!templateHtml) {
+          return { statusCode: 404, headers: CORS_HEADERS, body: JSON.stringify({ status: 'error', message: 'Selected thank letter template was not found.' }) };
+        }
+      } else {
+        // Preserve the legacy default for callers that do not choose a template.
+        templateHtml = await store.get('thankletter_template', { type: 'text' });
+        if (!templateHtml) {
+          const templatePath = path.resolve(__dirname, '..', '..', 'ThankLetterTemplate.html');
+          try {
+            templateHtml = fs.readFileSync(templatePath, 'utf8');
+          } catch (_) {
+            templateHtml = '<html><body><p>Dear [donor-name],<br>Thank you for your donation of [donation-amount] on [donation-date].<br>Warm regards,<br>Vazhai Team<br>Email: [donor-mail-id]</p></body></html>';
+          }
         }
       }
     } catch (err) {

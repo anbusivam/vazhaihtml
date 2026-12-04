@@ -349,6 +349,13 @@
   <div class="card" id="payment-history-card">
     <h2>📋 Payment History (All Users)</h2>
     <p style="font-size:13px;color:var(--text-light);margin:0 0 16px;">View all payment records stored in the system, paginated for performance.</p>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px;">
+      <label for="ph-thank-template" style="font-size:13px;font-weight:600;color:var(--text-light);">Thank letter to send:</label>
+      <select id="ph-thank-template" disabled style="padding:10px 14px;border:2px solid var(--border);border-radius:8px;font-size:14px;font-family:inherit;outline:none;background:white;">
+        <option value="">Loading templates...</option>
+      </select>
+      <span style="font-size:12px;color:var(--text-light);">Applies to Send and Resend actions on this page.</span>
+    </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
       <select id="ph-page-size" style="padding:10px 14px;border:2px solid var(--border);border-radius:8px;font-size:14px;font-family:inherit;outline:none;background:white;">
         <option value="25">25 per page</option>
@@ -483,6 +490,7 @@
 let currentPage = 1;
 let currentUserEmail = '';
 let currentPaymentFilters = { status: '', period: 'last2months', dateFrom: '', dateTo: '' };
+let thankLetterTemplatesReady = false;
 
 const SYSTEM_ADMINS = ['anbusivam@gmail.com', 'vazhai.connect@gmail.com'];
 
@@ -504,6 +512,7 @@ document.addEventListener('DOMContentLoaded', async function() {
   
   currentUserEmail = data.email;
   document.getElementById('admin-email').textContent = data.email;
+  await loadThankLetterTemplates();
 });
 
 function showMsg(type, text) {
@@ -518,6 +527,37 @@ function phShowMsg(type, text) {
   const el = document.getElementById('ph-msg');
   el.className = 'msg ' + type;
   el.textContent = text;
+}
+
+async function loadThankLetterTemplates() {
+  const select = document.getElementById('ph-thank-template');
+  try {
+    const token = localStorage.getItem('vazhai_session');
+    const headers = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch('/razorpay/thankletter-template?list=true', { headers });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to load thank letter templates.');
+
+    const templates = Array.isArray(data.templates) ? data.templates : [];
+    select.innerHTML = '';
+    if (templates.length === 0) {
+      select.add(new Option('Default thank letter', ''));
+    } else {
+      for (const template of templates) {
+        select.add(new Option(template.name, template.id));
+      }
+      const defaultTemplate = templates.find(template => template.id === 'thank_letter_legacy') || templates[0];
+      select.value = defaultTemplate.id;
+    }
+
+    thankLetterTemplatesReady = true;
+    select.disabled = false;
+  } catch (err) {
+    select.innerHTML = '<option value="">Templates unavailable</option>';
+    phShowMsg('error', 'Could not load thank letter templates: ' + err.message);
+  }
 }
 
 function updatePaginationUI(pagination) {
@@ -874,6 +914,11 @@ async function downloadReceipt(paymentId) {
 }
 
 async function sendThankLetter(paymentId, btnEl, force) {
+  if (!thankLetterTemplatesReady) {
+    phShowMsg('error', 'Thank letter templates are not available. Refresh the page before sending.');
+    return;
+  }
+
   const originalText = btnEl.textContent;
   btnEl.disabled = true;
   btnEl.innerHTML = '<span class="spinner"></span>Sending...';
@@ -882,11 +927,14 @@ async function sendThankLetter(paymentId, btnEl, force) {
     const token = localStorage.getItem('vazhai_session');
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
+    const templateId = document.getElementById('ph-thank-template').value;
+    const requestBody = { paymentId, force };
+    if (templateId) requestBody.templateId = templateId;
 
     const res = await fetch('/razorpay/send-thank-letter', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ paymentId, force }),
+      body: JSON.stringify(requestBody),
     });
 
     const data = await res.json();
