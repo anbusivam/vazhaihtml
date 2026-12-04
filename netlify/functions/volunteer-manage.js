@@ -85,7 +85,11 @@ async function handle(event, authStoreProvider = getStore, volunteerStoreProvide
       if (body.status !== undefined) {
         const status = String(body.status).trim();
         if (!STATUSES.has(status)) return response(400, { error: 'Invalid status.' });
-        record.status = status;
+        if (status !== record.status) {
+          record.status = status;
+          record.statusUpdatedAt = new Date().toISOString();
+          record.statusUpdatedBy = access.session.email;
+        }
       }
       if (body.notes !== undefined) record.notes = String(body.notes || '').trim().slice(0, 4000);
       record.updatedAt = new Date().toISOString();
