@@ -173,3 +173,58 @@ test('signup rejects existing users and login points unknown emails to signup', 
   assert.equal(missing.statusCode, 404);
   assert.equal(JSON.parse(missing.body).action, 'signup');
 });
+
+test('legacy OTP-only users are guided through OTP verification and first password setup', async () => {
+  const email = 'testlegacy@example.com';
+  authData.set(`user:${email}`, {
+    email,
+    roles: ['donor'],
+    firstLogin: '2024-01-15T00:00:00.000Z',
+  });
+
+  const loginResponse = await login(request({ email, password: 'some-password' }));
+  assert.equal(loginResponse.statusCode, 409);
+  assert.equal(JSON.parse(loginResponse.body).action, 'password-setup');
+  assert.match(JSON.parse(loginResponse.body).error, /previously using email OTP/);
+
+  const originalLog = console.log;
+  let logArgs;
+  console.log = (...args) => { logArgs = args; };
+  let otpSent;
+  try {
+    otpSent = await sendOtp(request({ email, purpose: 'password-setup' }, { host: 'localhost:8888' }));
+  } finally {
+    console.log = originalLog;
+  }
+  const otp = logArgs[3];
+  const otpToken = JSON.parse(otpSent.body).otp_token;
+  const verification = await verifyOtp(request({
+    email,
+    otp,
+    purpose: 'password-setup',
+    otp_token: otpToken,
+  }));
+  assert.equal(verification.statusCode, 200);
+  assert.deepEqual(usersData.get(email), {
+    email,
+    emailVerified: true,
+    passwordHash: null,
+    webauthnCredentials: [],
+    createdAt: '2024-01-15T00:00:00.000Z',
+    updatedAt: usersData.get(email).updatedAt,
+  });
+
+  const setupToken = JSON.parse(verification.body).setupToken;
+  const passwordResponse = await setupPassword(request({
+    email,
+    password: 'legacy account password',
+    setupToken,
+  }));
+  assert.equal(passwordResponse.statusCode, 200);
+  assert.equal(usersData.get(email).emailVerified, true);
+  assert.equal(verifyPassword('legacy account password', usersData.get(email).passwordHash), true);
+  assert.deepEqual(authData.get(`user:${email}`).roles, ['donor']);
+
+  const passwordLogin = await login(request({ email, password: 'legacy account password' }));
+  assert.equal(passwordLogin.statusCode, 200);
+});

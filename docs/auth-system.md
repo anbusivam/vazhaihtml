@@ -26,6 +26,8 @@ The login page offers password login and passkey sign-in, with signup linked fro
 
 The original OTP-only session creation remains available for compatibility when `/auth/verify-otp` receives the default `login` purpose.
 
+Existing profiles in the `auth` store that predate the `users` credential store are recognized as legacy OTP accounts. On password login, they are prompted to verify their email and set their first password; successful verification creates their `users` credential record while preserving their existing profile and roles.
+
 ---
 
 ## Flow Diagram

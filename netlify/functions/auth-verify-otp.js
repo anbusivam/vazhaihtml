@@ -165,7 +165,22 @@ exports.handler = async function (event, context) {
     // Signup and password recovery verify ownership without creating a session.
     if (purpose === 'signup' || purpose === 'password-setup') {
       const usersStore = await getStore(event, 'users');
-      const user = await usersStore.get(normalizedEmail, { type: 'json' });
+      let user = await usersStore.get(normalizedEmail, { type: 'json' });
+      if (!user && purpose === 'password-setup') {
+        const profileStore = await getStore(event);
+        const legacyProfile = await profileStore.get(`user:${normalizedEmail}`, { type: 'json' });
+        if (legacyProfile) {
+          const now = new Date().toISOString();
+          user = {
+            email: normalizedEmail,
+            emailVerified: true,
+            passwordHash: null,
+            webauthnCredentials: [],
+            createdAt: legacyProfile.firstLogin || now,
+            updatedAt: now,
+          };
+        }
+      }
       if (!user) {
         return { statusCode: 404, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Account not found. Please sign up first.' }) };
       }

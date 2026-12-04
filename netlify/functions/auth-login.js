@@ -23,6 +23,14 @@ exports.handler = async function (event) {
     const store = await getStore(event, 'users');
     const user = await store.get(normalizedEmail, { type: 'json' });
     if (!user) {
+      const profileStore = await getStore(event);
+      const legacyProfile = await profileStore.get(`user:${normalizedEmail}`, { type: 'json' });
+      if (legacyProfile) {
+        return jsonResponse(409, {
+          error: 'This account was previously using email OTP. Verify your email to set a password.',
+          action: 'password-setup',
+        });
+      }
       return jsonResponse(404, {
         error: 'No account was found for this email. Please sign up first.',
         action: 'signup',
