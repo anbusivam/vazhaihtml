@@ -11,6 +11,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldgutter.min.css">
   <style>
     :root {
       --green: #4a7c59;
@@ -100,6 +102,15 @@
     .placeholder-insert-bar label { font-size: 12px; font-weight: 600; color: var(--text-light); margin-right: 4px; }
     .placeholder-chip { display: inline-block; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-family: monospace; font-weight: 600; cursor: pointer; border: 1px solid #cbd5e0; background: white; color: var(--green-dark); transition: all 0.15s; }
     .placeholder-chip:hover { background: var(--green-light); border-color: var(--green-dark); }
+    .template-modal { width: 100%; height: calc(100vh - 16px); height: calc(100dvh - 16px); max-width: none; max-height: none; min-height: 0; }
+    .template-editor-content { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; padding: 16px 20px; }
+    .template-editor-content textarea { flex: 1; width: 100%; min-height: 0 !important; resize: none; }
+    .template-code-editor.CodeMirror { flex: 1; height: auto; min-height: 0; border: 2px solid var(--border); border-radius: 8px; font-size: 13px; line-height: 1.5; }
+    .template-editor-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+    .template-editor-tools label { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; color: var(--text-light); }
+    .template-fold-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .template-preview-content { display: flex; flex: 1; min-height: 0; overflow: hidden; padding: 0; background: #f4f6f8; }
+    .template-preview-content iframe { width: 100%; height: 100%; min-height: 0; border: 0; display: block; }
     @media (max-width: 768px) { .dashboard-header { flex-direction: column; align-items: flex-start; } .template-item { flex-direction: column; align-items: flex-start; } .template-item-actions { width: 100%; justify-content: flex-start; } }
   </style>
 </head>
@@ -165,8 +176,8 @@
 </div>
 
 <!-- Template Editor Modal -->
-<div id="tl-modal-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;padding:20px;" onclick="if(event.target===this)closeTemplateEditor()">
-  <div style="background:white;border-radius:12px;max-width:800px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 8px 30px rgba(0,0,0,0.15);" onclick="event.stopPropagation()">
+<div id="tl-modal-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;padding:8px;" onclick="if(event.target===this)closeTemplateEditor()">
+  <div class="template-modal" style="background:white;border-radius:12px;display:flex;flex-direction:column;box-shadow:0 8px 30px rgba(0,0,0,0.15);" onclick="event.stopPropagation()">
     <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
       <h3 style="margin:0;font-size:18px;color:var(--green-dark);" id="editor-modal-title">✏️ Edit Template</h3>
       <button onclick="closeTemplateEditor()" style="background:none;border:none;font-size:24px;cursor:pointer;color:var(--text-light);padding:0 4px;">&times;</button>
@@ -176,12 +187,22 @@
         <label>Insert placeholder:</label>
         <span id="editor-placeholder-chips"></span>
       </div>
+      <div class="template-editor-tools">
+        <div class="template-fold-tools" id="template-fold-tools">
+          <button class="btn-primary btn-xs btn-outline" onclick="foldTemplateAll()">− Collapse all tags</button>
+          <button class="btn-primary btn-xs btn-outline" onclick="unfoldTemplateAll()">＋ Expand all tags</button>
+          <span style="font-size:11px;color:var(--text-light);">Click a gutter marker or press Ctrl/Alt-Q to fold a tag.</span>
+        </div>
+        <label><input id="template-word-wrap" type="checkbox" onchange="setTemplateWordWrap(this.checked)"> Word wrap</label>
+      </div>
     </div>
-    <div style="flex:1;overflow:auto;padding:16px 20px;">
-      <textarea id="tl-editor-textarea" style="width:100%;min-height:400px;font-family:monospace;font-size:13px;padding:14px;border:2px solid var(--border);border-radius:8px;resize:vertical;outline:none;line-height:1.5;" spellcheck="false"></textarea>
+    <div class="template-editor-content">
+      <div id="editor-load-warning" class="msg info" style="display:none;">Enhanced editor could not be loaded. You can still edit the HTML in the plain text field.</div>
+      <textarea id="tl-editor-textarea" aria-label="Thank-you letter HTML" wrap="off" style="width:100%;min-height:400px;font-family:monospace;font-size:13px;padding:14px;border:2px solid var(--border);border-radius:8px;resize:vertical;outline:none;line-height:1.5;" spellcheck="false"></textarea>
     </div>
     <div style="padding:16px 20px;border-top:1px solid var(--border);display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">
       <div style="flex:1;font-size:12px;color:var(--text-light);align-self:center;" id="tl-editor-status"></div>
+      <button class="btn-primary btn-outline" onclick="previewTemplateEditor()" style="padding:10px 20px;">👁️ Preview</button>
       <button class="btn-primary btn-outline" onclick="closeTemplateEditor()" style="padding:10px 20px;">Cancel</button>
       <button class="btn-primary" id="tl-save-btn" onclick="saveTemplateEditor()" style="padding:10px 24px;">💾 Save Template</button>
     </div>
@@ -189,20 +210,31 @@
 </div>
 
 <!-- View Template Modal -->
-<div id="tl-view-modal-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;padding:20px;" onclick="if(event.target===this)closeViewModal()">
-  <div style="background:white;border-radius:12px;max-width:800px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 8px 30px rgba(0,0,0,0.15);" onclick="event.stopPropagation()">
+<div id="tl-view-modal-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;padding:8px;" onclick="if(event.target===this)closeViewModal()">
+  <div class="template-modal" style="background:white;border-radius:12px;display:flex;flex-direction:column;box-shadow:0 8px 30px rgba(0,0,0,0.15);" onclick="event.stopPropagation()">
     <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
       <h3 style="margin:0;font-size:18px;color:var(--green-dark);" id="view-modal-title">📄 Template Preview</h3>
       <button onclick="closeViewModal()" style="background:none;border:none;font-size:24px;cursor:pointer;color:var(--text-light);padding:0 4px;">&times;</button>
     </div>
-    <div style="flex:1;overflow:auto;padding:0;background:#f4f6f8;">
-      <iframe id="tl-view-iframe" style="width:100%;height:550px;border:none;display:block;"></iframe>
+    <div class="template-preview-content">
+      <iframe id="tl-view-iframe"></iframe>
     </div>
     <div style="padding:12px 20px;border-top:1px solid var(--border);display:flex;gap:10px;justify-content:flex-end;">
       <button class="btn-primary btn-outline" onclick="closeViewModal()" style="padding:8px 16px;font-size:13px;">Close</button>
     </div>
   </div>
 </div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldgutter.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/xml-fold.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchtags.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closetag.min.js"></script>
 
 <script>
 // ============================================================
@@ -237,7 +269,7 @@ const TemplateEditor = {
   _currentId: null,
   openForEdit(id) {
     this._currentId = id;
-    const textarea = document.getElementById('tl-editor-textarea');
+    initializeTemplateCodeEditor();
     const saveBtn = document.getElementById('tl-save-btn');
     const statusEl = document.getElementById('tl-editor-status');
     const titleEl = document.getElementById('editor-modal-title');
@@ -246,10 +278,11 @@ const TemplateEditor = {
     statusEl.textContent = 'Loading template...';
     titleEl.textContent = '✏️ Edit Template';
     TemplateService.getById(id).then(data => {
-      textarea.value = data.template;
+      setTemplateEditorValue(data.template);
       titleEl.textContent = `✏️ Edit: ${data.name}`;
       document.getElementById('tl-modal-overlay').style.display = 'flex';
       statusEl.textContent = `Template loaded (${data.template.length} chars). Edit and click Save.`;
+      if (templateCodeEditor) requestAnimationFrame(() => templateCodeEditor.refresh());
     }).catch(err => {
       statusEl.textContent = 'Error: ' + err.message;
       tlShowMsg('error', 'Failed to load template for editing: ' + err.message);
@@ -264,10 +297,9 @@ const TemplateEditor = {
     this._currentId = null;
   },
   async save() {
-    const textarea = document.getElementById('tl-editor-textarea');
     const saveBtn = document.getElementById('tl-save-btn');
     const statusEl = document.getElementById('tl-editor-status');
-    const template = textarea.value;
+    const template = getTemplateEditorValue();
     if (!template || template.trim().length === 0) {
       statusEl.textContent = '⚠️ Template cannot be empty.';
       return;
@@ -288,6 +320,55 @@ const TemplateEditor = {
     }
   },
 };
+
+let templateCodeEditor = null;
+
+function initializeTemplateCodeEditor() {
+  const textarea = document.getElementById('tl-editor-textarea');
+  const foldTools = document.getElementById('template-fold-tools');
+  if (!window.CodeMirror) {
+    document.getElementById('editor-load-warning').style.display = 'block';
+    foldTools.style.display = 'none';
+    return;
+  }
+  if (templateCodeEditor) return;
+
+  document.getElementById('editor-load-warning').style.display = 'none';
+  foldTools.style.display = 'flex';
+  templateCodeEditor = CodeMirror.fromTextArea(textarea, {
+    mode: 'htmlmixed',
+    lineNumbers: true,
+    lineWrapping: document.getElementById('template-word-wrap').checked,
+    foldGutter: true,
+    gutters: ['CodeMirror-linenumbers', 'CodeMirror-foldgutter'],
+    matchTags: { bothTags: true },
+    autoCloseTags: true,
+    extraKeys: {
+      'Ctrl-Q': cm => cm.foldCode(cm.getCursor()),
+      'Alt-Q': cm => cm.foldCode(cm.getCursor()),
+      'Ctrl-S': () => saveTemplateEditor(),
+      'Cmd-S': () => saveTemplateEditor(),
+      Tab: cm => cm.somethingSelected() ? cm.indentSelection('add') : cm.replaceSelection('  ', 'end'),
+    },
+  });
+  templateCodeEditor.getWrapperElement().classList.add('template-code-editor');
+}
+
+function setTemplateWordWrap(enabled) {
+  if (templateCodeEditor) templateCodeEditor.setOption('lineWrapping', enabled);
+  document.getElementById('tl-editor-textarea').wrap = enabled ? 'soft' : 'off';
+}
+
+function getTemplateEditorValue() {
+  return templateCodeEditor
+    ? templateCodeEditor.getValue()
+    : document.getElementById('tl-editor-textarea').value;
+}
+
+function setTemplateEditorValue(value) {
+  if (templateCodeEditor) templateCodeEditor.setValue(value);
+  else document.getElementById('tl-editor-textarea').value = value;
+}
 
 // ============================================================
 // Page state
@@ -359,6 +440,11 @@ async function loadPlaceholders() {
 }
 
 function insertPlaceholderAtCursor(placeholder) {
+  if (templateCodeEditor) {
+    templateCodeEditor.replaceSelection(placeholder);
+    templateCodeEditor.focus();
+    return;
+  }
   const textarea = document.getElementById('tl-editor-textarea');
   const start = textarea.selectionStart;
   const end = textarea.selectionEnd;
@@ -497,6 +583,31 @@ async function deleteTemplate(id, name) {
 // ============================================================
 function closeTemplateEditor() { TemplateEditor.close(); }
 async function saveTemplateEditor() { await TemplateEditor.save(); }
+function previewTemplateEditor() {
+  const previewValues = {
+    '[donor-name]': 'Arun Kumar',
+    '[user-name]': 'Arun Kumar',
+    '[user-tamilname]': 'அருண் குமார்',
+    '[donation-amount]': '₹1,000.00',
+    '[donation-date]': new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' }),
+    '[donor-mail-id]': 'arun@example.com',
+  };
+  const template = Object.entries(previewValues).reduce(
+    (html, [placeholder, value]) => html.split(placeholder).join(value),
+    getTemplateEditorValue()
+  );
+  document.getElementById('view-modal-title').textContent = '📄 Preview: Unsaved Changes';
+  document.getElementById('tl-view-iframe').srcdoc = template;
+  document.getElementById('tl-view-modal-overlay').style.display = 'flex';
+}
+
+function foldTemplateAll() {
+  if (templateCodeEditor) templateCodeEditor.execCommand('foldAll');
+}
+
+function unfoldTemplateAll() {
+  if (templateCodeEditor) templateCodeEditor.execCommand('unfoldAll');
+}
 
 // ============================================================
 // Logout
