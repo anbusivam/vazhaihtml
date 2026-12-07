@@ -50,14 +50,30 @@ test('newvolunteermgmt can view registrations but not private notes or registrat
   assert.equal('whatsappToken' in record, false);
 });
 
-test('newvolunteermgmt cannot update or delete registrations', async () => {
+test('newvolunteermgmt can update status but cannot edit notes or delete registrations', async () => {
   const stores = createStores({ roles: ['newvolunteermgmt'] });
-  const response = await handle(
+  const update = await handle(
+    event('POST', 'valid', { action: 'update', id: 'VOL-2026-0001', status: 'contacted' }),
+    stores.authStoreProvider,
+    stores.volunteerStoreProvider,
+  );
+  assert.equal(update.statusCode, 200);
+  assert.equal(stores.volunteerData['volunteer:VOL-2026-0001'].status, 'contacted');
+  assert.equal(stores.volunteerData['volunteer:VOL-2026-0001'].notes, 'Internal follow-up');
+
+  const updateNotes = await handle(
+    event('POST', 'valid', { action: 'update', id: 'VOL-2026-0001', notes: 'Changed note' }),
+    stores.authStoreProvider,
+    stores.volunteerStoreProvider,
+  );
+  assert.equal(updateNotes.statusCode, 403);
+
+  const deletion = await handle(
     event('POST', 'valid', { action: 'delete', id: 'VOL-2026-0001' }),
     stores.authStoreProvider,
     stores.volunteerStoreProvider,
   );
-  assert.equal(response.statusCode, 403);
+  assert.equal(deletion.statusCode, 403);
   assert.ok(stores.volunteerData['volunteer:VOL-2026-0001']);
 });
 

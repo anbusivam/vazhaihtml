@@ -73,9 +73,14 @@ async function handle(event, authStoreProvider = getStore, volunteerStoreProvide
     }
 
     if (event.httpMethod !== 'POST') return response(405, { error: 'Method not allowed.' });
-    if (!access.isAdmin) return response(403, { error: 'Admin access required to modify registrations.' });
     const body = JSON.parse(event.body || '{}');
     const action = body.action;
+    if (!access.isAdmin && action !== 'update') {
+      return response(403, { error: 'Admin access required to modify registrations.' });
+    }
+    if (!access.isAdmin && body.notes !== undefined) {
+      return response(403, { error: 'Admin access required to modify admin notes.' });
+    }
     const id = String(body.id || '').trim();
     if (!id) return response(400, { error: 'Volunteer ID is required.' });
     const record = await store.get(`volunteer:${id}`, { type: 'json' });
